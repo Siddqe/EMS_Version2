@@ -19,6 +19,10 @@ const payslipSchema = new mongoose.Schema({
     type: String, 
     required: true 
   },
+  designation: {
+    type: String,
+    required: true
+  },
   month: { 
     type: String, 
     required: true 
@@ -49,11 +53,23 @@ const payslipSchema = new mongoose.Schema({
   },
   paidDays: { 
     type: Number, 
-    default: 0 
+    default: 22 
   },
   lopDays: { 
     type: Number, 
     default: 0 
+  },
+  totalLeaves: {
+    type: Number,
+    default: 22
+  },
+  leavesTaken: {
+    type: Number,
+    default: 0
+  },
+  remainingLeaves: {
+    type: Number,
+    default: 22
   },
   earnings: [
     { 

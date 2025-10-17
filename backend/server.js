@@ -10,6 +10,7 @@ import salaryRoutes from './routes/salaries.js';
 import CustomerRoutes from './routes/CustomerRoutes.js';
 import employeeDashboardRoutes from './routes/employeeDashboard.js';
 import transactionRoutes from "./routes/TransactionRoutes.js"; 
+import Invoice from "./routes/InvoiceRoutes.js"
 
 
 dotenv.config();
@@ -32,6 +33,8 @@ app.use('/api/salaries', salaryRoutes);
 app.use('/api/customer',CustomerRoutes);
 app.use('/api/employee', employeeDashboardRoutes);
 app.use('/api/transactions', transactionRoutes);
+app.use('/api/billing', Invoice);
+
 
 // Health check
 app.get('/api/health', (req, res) => {

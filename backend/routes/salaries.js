@@ -5,9 +5,6 @@ import Employee from '../models/Employee.js';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
 import { sendPayslipEmail } from '../services/emailService.js';
 import PDFDocument from 'pdfkit';
-import numberToWords from 'number-to-words';
-import fs from 'fs';
-import path from 'path';
 
 const router = express.Router();
 
@@ -37,7 +34,19 @@ router.get('/employee/:employeeId', authenticateToken, requireRole('admin'), asy
 // Create salary record
 router.post('/', authenticateToken, requireRole('admin'), async (req, res) => {
   try {
-    const { employeeId, month, year, basicSalary, paidDays, lopDays, earnings, deductions } = req.body;
+    const { 
+      employeeId, 
+      month, 
+      year, 
+      basicSalary, 
+      paidDays, 
+      lopDays, 
+      totalLeaves,
+      leavesTaken,
+      remainingLeaves,
+      earnings, 
+      deductions 
+    } = req.body;
 
     // Check if salary already exists for this employee and month
     const existingSalary = await Salary.findOne({ employeeId, month, year });
@@ -55,11 +64,15 @@ router.post('/', authenticateToken, requireRole('admin'), async (req, res) => {
       employeeId,
       name: employee.name,
       email: employee.email,
-      month : new Date().toLocaleDateString("en-US", { month: "long", year: "numeric" }),
+      designation: employee.designation,
+      month,
       year: year || new Date().getFullYear(),
       basicSalary,
-      paidDays,
-      lopDays,
+      paidDays: paidDays || 22,
+      lopDays: lopDays || 0,
+      totalLeaves: totalLeaves || 22,
+      leavesTaken: leavesTaken || 0,
+      remainingLeaves: remainingLeaves || 22,
       earnings,
       deductions
     };
@@ -77,10 +90,10 @@ router.post('/', authenticateToken, requireRole('admin'), async (req, res) => {
   }
 });
 
-// Get all salary records
+// Get all salary records (for admin - show all records)
 router.get('/', authenticateToken, requireRole('admin'), async (req, res) => {
   try {
-    const salaries = await Salary.find().sort({ createdAt: -1 });
+    const salaries = await Salary.find().sort({ year: -1, month: -1 });
     
     // Get payslip counts for each employee
     const salaryData = await Promise.all(
@@ -96,6 +109,44 @@ router.get('/', authenticateToken, requireRole('admin'), async (req, res) => {
     res.json({ salaries: salaryData });
   } catch (error) {
     res.status(500).json({ message: 'Server error while fetching salaries' });
+  }
+});
+
+// Get unique employee records (latest record per employee)
+router.get('/unique-employees', authenticateToken, requireRole('admin'), async (req, res) => {
+  try {
+    const salaries = await Salary.aggregate([
+      {
+        $sort: { year: -1, month: -1, createdAt: -1 }
+      },
+      {
+        $group: {
+          _id: "$employeeId",
+          latestRecord: { $first: "$$ROOT" }
+        }
+      },
+      {
+        $replaceRoot: { newRoot: "$latestRecord" }
+      },
+      {
+        $sort: { name: 1 }
+      }
+    ]);
+
+    // Get payslip counts for each employee
+    const salaryData = await Promise.all(
+      salaries.map(async (salary) => {
+        const payslipCount = await Payslip.countDocuments({ employeeId: salary.employeeId });
+        return {
+          ...salary,
+          payslipCount
+        };
+      })
+    );
+
+    res.json({ salaries: salaryData });
+  } catch (error) {
+    res.status(500).json({ message: 'Server error while fetching unique employee records' });
   }
 });
 
@@ -146,26 +197,28 @@ router.delete('/:id', authenticateToken, requireRole('admin'), async (req, res) 
   }
 });
 
-// Generate payslip and send email
-router.post('/:id/generate-payslip', authenticateToken, requireRole('admin'), async (req, res) => {
+// Get payslip history for an employee
+router.get('/employee/:employeeId/history', authenticateToken, requireRole('admin'), async (req, res) => {
+  try {
+    const salaries = await Salary.find({ employeeId: req.params.employeeId })
+      .sort({ year: -1, month: -1 });
+    res.json({ salaries });
+  } catch (error) {
+    res.status(500).json({ message: 'Server error while fetching salary history' });
+  }
+});
+
+// Send payslip (mark as paid and generate payslip)
+router.post('/:id/send-payslip', authenticateToken, requireRole('admin'), async (req, res) => {
   try {
     const salary = await Salary.findById(req.params.id);
     if (!salary) {
       return res.status(404).json({ message: 'Salary record not found' });
     }
 
-    // Check if payslip already exists
-      const existingPayslip = await Payslip.findOne({ 
-      employeeId: salary.employeeId, 
-      month: salary.month,
-      year: salary.year
-    });
-
-       if (existingPayslip) {
-      return res.status(400).json({ 
-        message: `Payslip already generated for ${salary.month} ${salary.year}` 
-      });
-    }
+    // Update salary status to paid
+    salary.status = 'paid';
+    await salary.save();
 
     // Create payslip record
     const payslipData = {
@@ -173,6 +226,7 @@ router.post('/:id/generate-payslip', authenticateToken, requireRole('admin'), as
       employeeId: salary.employeeId,
       name: salary.name,
       email: salary.email,
+      designation: salary.designation,
       month: salary.month,
       year: salary.year,
       payDate: salary.payDate,
@@ -182,6 +236,9 @@ router.post('/:id/generate-payslip', authenticateToken, requireRole('admin'), as
       netPay: salary.netPay,
       paidDays: salary.paidDays,
       lopDays: salary.lopDays,
+      totalLeaves: salary.totalLeaves,
+      leavesTaken: salary.leavesTaken,
+      remainingLeaves: salary.remainingLeaves,
       earnings: salary.earnings,
       deductions: salary.deductions
     };
@@ -189,32 +246,18 @@ router.post('/:id/generate-payslip', authenticateToken, requireRole('admin'), as
     const payslip = new Payslip(payslipData);
     await payslip.save();
 
-    // Update salary status to paid
-    salary.status = 'paid';
-    await salary.save();
-
     // Send email with payslip
     const emailResult = await sendPayslipEmail(payslip);
 
     res.json({
-      message: 'Payslip generated and sent successfully',
+      message: 'Payslip sent successfully',
+      salary,
       payslip,
       emailSent: emailResult.success
     });
   } catch (error) {
-    console.error('Error generating payslip:', error);
-    res.status(500).json({ message: 'Server error while generating payslip' });
-  }
-});
-
-// Get payslips for an employee
-router.get('/payslips/:employeeId', authenticateToken, async (req, res) => {
-  try {
-    const payslips = await Payslip.find({ employeeId: req.params.employeeId })
-      .sort({ createdAt: -1 });
-    res.json({ payslips });
-  } catch (error) {
-    res.status(500).json({ message: 'Server error while fetching payslips' });
+    console.error('Error sending payslip:', error);
+    res.status(500).json({ message: 'Server error while sending payslip' });
   }
 });
 
@@ -236,186 +279,46 @@ router.get('/payslip/:id/download', authenticateToken, async (req, res) => {
     doc.pipe(res);
     
     // PDF content
-    //doc.image(path.join(__dirname, "logo.png"), 50, 40, { width:40 }); // company logo
-        doc.fontSize(18).fillColor("#000").text("Zynith IT Solutions", 100, 45);
-        doc.fontSize(10).fillColor("gray").text("Chennai, India", 100, 65);
-        doc.fontSize(15).fillColor("gray").text("Payslip For the Month", 400, 47);
-        doc.fontSize(12).text(`${payslip.month}`, 475, 75);
-
-        doc.moveTo(50, 100).lineTo(550, 100).strokeColor("#ccc").stroke();
-
-        doc.fontSize(12).fillColor("black").text("EMPLOYEE SUMMARY", 50, 120);
-        doc.fontSize(11).fillColor("gray").text("Employee Name", 50, 160);
-        doc.text(":", 138, 160);
-        doc.fontSize(11).fillColor("black").text(payslip.name, 150, 160);
-
-        doc.fontSize(11).fillColor("gray").text("paysliployee ID", 50, 180);
-        doc.text(":", 138, 180);
-        doc.fontSize(11).fillColor("black").text(payslip.employeeId, 150, 180);
-
-        doc.fontSize(11).fillColor("gray").text("Pay Period", 50, 200);
-        doc.text(":", 138, 200);
-        doc.fontSize(11).fillColor("black").text(payslip.month, 150, 200);
-
-        doc.fontSize(11).fillColor("gray").text("Pay Date", 50, 220);
-        doc.text(":", 138, 220);
-        doc.fontSize(11).fillColor("black").text(`${(payslip.payDate).toLocaleDateString("en-GB")}`,150, 220);
-
-
-        const boxX = 350;
-        const boxY = 120;
-        const boxWidth = 200;
-        const boxHeight = 120;
-        const radius = 10;
-
-        doc.save();
-        doc.roundedRect(boxX, boxY, boxWidth, boxHeight-65, radius)
-        .fillOpacity(1)   // solid
-        .fillAndStroke("#f2fef6", "#cccccc"); // very light green + grey border
-        doc.restore();
-
-         doc.save();
-        doc.roundedRect(boxX, boxY+68, boxWidth, boxHeight-65, radius)
-        .fillOpacity(1)   // solid
-        .fillAndStroke("#e6f3ff", "#cccccc"); // very light green + grey border
-        doc.restore();
-        
-         // ✅ Bold Green Net Pay
-        doc.fontSize(18).fillColor("#0a9f49").font("Helvetica-Bold")
-        .text("Rs.", boxX+15, boxY+15);
-        doc.text(payslip.basicSalary.toFixed(2), boxX + 46, boxY + 15);
-
-        doc.fontSize(11).fillColor("gray").font("Helvetica")
-        .text("Total Gross pay", boxX+15, boxY + 32);
-
-         // Paid Days / LOP Days
-        doc.fontSize(11).fillColor("black").text("Paid Days :", boxX +20, boxY + 80);
-        doc.text(payslip.paidDays, boxX + 120, boxY + 80);
-
-        doc.text("LOP Days :", boxX + 20, boxY + 100);
-        doc.text(payslip.lopDays, boxX + 120, boxY + 100);
-
-        doc.moveTo(50, 263).lineTo(550, 263).strokeColor("#ccc").stroke();
-
-        doc.moveDown(2);
-
-        doc.fontSize(11).fillColor("gray").text("Remaining Leave", 50, 273);
-        doc.text(":", 138, 273);
-        //doc.fontSize(11).fillColor("black").text(payslip.remainingLeave, 150, 273);
-
-        doc.fontSize(11).fillColor("gray").text("Leaves Taken", 290, 273);
-        doc.text(":", 378, 273);
-        //doc.fontSize(11).fillColor("black").text(emp.leavesTaken, 390, 273);
-
-        const tableX = 50;
-        const tableY = 300;
-        const tableWidth = 500;
-        const tableHeight = 120;
-
-
-
-        doc.save();
-        doc.roundedRect(tableX, tableY, tableWidth, tableHeight+20, radius)
-        .fillAndStroke("#ffffff","#cccccc"); // very light green + grey border
-        doc.restore();
-
-        // Table Headers
-        doc.fontSize(11).font("Helvetica-Bold").fillColor("black");
-
-        doc.text("EARNINGS", tableX + 20, tableY + 10);
-        doc.text("AMOUNT", tableX + 170, tableY + 10);
-
-        doc.text("DEDUCTIONS", tableX + 270, tableY + 10);
-        doc.text("AMOUNT", tableX + 430, tableY + 10);
-
-        doc.moveTo(tableX + 20, tableY + 28)
-        .lineTo(270, tableY + 28)
-        .dash(2, { space: 2 })
-        .strokeColor("#999999")
-        .stroke()
-        .undash();
-
-         doc.moveTo(320, tableY + 28)
-        .lineTo(530, tableY + 28)
-        .dash(2, { space: 2 })
-        .strokeColor("#999999")
-        .stroke()
-        .undash();
-
-    // Reset font
-        doc.fontSize(11).font("Helvetica").fillColor("black");
-
-        let y = tableY + 50;
-        payslip.earnings.forEach(e => {
-            doc.text(`${e.type}`, tableX + 20, y);
-            doc.text(`Rs . ${e.amount.toFixed(2)}`, tableX + 140, y, { align:"right", width: 80 });
-            doc.font("Helvetica");
-            y += 20;
-        });
-
-        doc.font("Helvetica");
-
-// Deductions Loop (separate y2, same alignment as before)
-        let y2 = tableY + 50;
-        payslip.deductions.forEach(d => {
-            doc.text(`${d.type}`, tableX + 270, y2);
-            doc.text(`Rs . ${d.amount.toFixed(2)}`, tableX + 400, y2, { align:"right", width: 80 });
-            doc.font("Helvetica");
-            y2 += 20;
-        });
-
-        doc.moveTo(tableX + 20, 415)
-        .lineTo(270, 415)
-        .dash(2, { space: 2 })
-        .strokeColor("#999999")
-        .stroke()
-        .undash();
-
-        doc.moveTo(320, 415)
-        .lineTo(530, 415)
-        .dash(2, { space: 2 })
-        .strokeColor("#999999")
-        .stroke()
-        .undash();
-
-        //let bottomY = tableY + tableHeight - 30;
-        doc.font("Helvetica-Bold").text("Gross Earnings", tableX + 20, 425);
-        doc.text(`Rs . ${payslip.grossEarnings.toFixed(2)}`, tableX + 140, 425, {align: "right", width: 80 });
-
-        doc.font("Helvetica-Bold").text("Total Deductions", tableX + 270, 425);
-        doc.text(`Rs . ${payslip.totalDeductions.toFixed(2)}`, tableX + 400, 425, {align: "right", width: 80 });
-
-        doc.save();
-        doc.roundedRect(50, 470, 500, 45, radius)
-        .strokeColor("#cccccc")
-        .lineWidth(1)
-        .stroke();
-
-        const greenWidth = 150; // adjust width of green area
-        doc.save();
-        doc.roundedRect(50 + (500 - greenWidth), 470, greenWidth, 45, radius)
-            .clip(); // clip only right section
-        doc.rect(50 + (500 - greenWidth), 470, greenWidth, 45)
-            .fill("#e6f9ef"); // light green fill
-        doc.restore();
-
-  // Left text
-  doc.font("Helvetica-Bold").fontSize(10).fillColor("black")
-    .text("TOTAL NET PAYABLE", 50 + 10, 470 + 13);
-
-  doc.font("Helvetica").fontSize(10).fillColor("gray")
-    .text("Gross Earnings - Total Deductions", 50 + 10, 470 + 27);
-
-  // Right text (Net Pay in bold)
-  doc.font("Helvetica-Bold").fontSize(14).fillColor("black")
-    .text(`Rs. ${payslip.basicSalary.toFixed(2)}`, 310, 470 + 18, {
-      align: "right",
-      width: boxWidth - 10
+    doc.fontSize(20).text('Zynith IT Solutions', { align: 'center' });
+    doc.fontSize(16).text('Salary Payslip', { align: 'center' });
+    doc.moveDown();
+    
+    doc.fontSize(12);
+    doc.text(`Employee ID: ${payslip.employeeId}`);
+    doc.text(`Name: ${payslip.name}`);
+    doc.text(`Email: ${payslip.email}`);
+    doc.text(`Designation: ${payslip.designation}`);
+    doc.text(`Month: ${payslip.month} ${payslip.year}`);
+    doc.text(`Pay Date: ${new Date(payslip.payDate).toLocaleDateString()}`);
+    doc.moveDown();
+    
+    // Attendance Summary
+    doc.text('Attendance Summary:', { underline: true });
+    doc.text(`Total Leaves: ${payslip.totalLeaves}`);
+    doc.text(`Leaves Taken: ${payslip.leavesTaken}`);
+    doc.text(`Remaining Leaves: ${payslip.remainingLeaves}`);
+    doc.text(`Paid Days: ${payslip.paidDays}`);
+    doc.text(`LOP Days: ${payslip.lopDays}`);
+    doc.moveDown();
+    
+    // Earnings
+    doc.text('Earnings:', { underline: true });
+    payslip.earnings.forEach(earning => {
+      doc.text(`${earning.type}: $${earning.amount.toFixed(2)}`);
     });
-
-    const amountWords =numberToWords.toWords(payslip.basicSalary).replace(/\b\w/g, c =>c.toUpperCase());
-    doc.font("Helvetica-Bold").fontSize(10).fillColor("black").text(`${amountWords}Rupees Only`, 50, 530, { width: 380, align: "center" });
-    doc.moveTo(50, 550).lineTo(550, 550).strokeColor("#ccc").stroke();
+    doc.text(`Gross Earnings: $${payslip.grossEarnings.toFixed(2)}`);
+    doc.moveDown();
+    
+    // Deductions
+    doc.text('Deductions:', { underline: true });
+    payslip.deductions.forEach(deduction => {
+      doc.text(`${deduction.type}: $${deduction.amount.toFixed(2)}`);
+    });
+    doc.text(`Total Deductions: $${payslip.totalDeductions.toFixed(2)}`);
+    doc.moveDown();
+    
+    // Net Pay
+    doc.fontSize(14).text(`Net Pay: $${payslip.netPay.toFixed(2)}`, { align: 'right' });
     
     doc.end();
   } catch (error) {

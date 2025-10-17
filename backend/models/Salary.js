@@ -14,6 +14,10 @@ const salarySchema = new mongoose.Schema({
     type: String, 
     required: true 
   },
+  designation: {
+    type: String,
+    required: true
+  },
   month: { 
     type: String, 
     required: true 
@@ -21,11 +25,11 @@ const salarySchema = new mongoose.Schema({
   year: {
     type: Number,
     required: true,
-    default: new Date()
+    default: () => new Date().getFullYear()
   },
   payDate: { 
     type: Date, 
-    default: Date.now 
+    default: () => new Date() 
   },
   basicSalary: { 
     type: Number, 
@@ -45,11 +49,23 @@ const salarySchema = new mongoose.Schema({
   },
   paidDays: { 
     type: Number, 
-    default: 0 
+    default: 22 
   },
   lopDays: { 
     type: Number, 
     default: 0 
+  },
+  totalLeaves: {
+    type: Number,
+    default: 22
+  },
+  leavesTaken: {
+    type: Number,
+    default: 0
+  },
+  remainingLeaves: {
+    type: Number,
+    default: 22
   },
   earnings: [
     { 
@@ -84,17 +100,22 @@ const salarySchema = new mongoose.Schema({
   timestamps: true 
 });
 
-// Pre-validate hook calculates totals automatically
-salarySchema.pre('validate', function(next) {
-  // Calculate gross earnings = basicSalary + sum of earnings
-  this.grossEarnings = this.basicSalary + (this.earnings?.reduce((sum, e) => sum + e.amount, 0) || 0);
-
-  // Calculate total deductions = sum of deductions
-  this.totalDeductions = this.deductions?.reduce((sum, d) => sum + d.amount, 0) || 0;
-
+// Pre-save hook calculates totals automatically
+salarySchema.pre('save', function(next) {
+  // Calculate gross earnings = sum of all earnings
+  this.grossEarnings = this.earnings.reduce((sum, e) => sum + (e.amount || 0), 0);
+  
+  // Calculate total deductions = sum of all deductions
+  this.totalDeductions = this.deductions.reduce((sum, d) => sum + (d.amount || 0), 0);
+  
   // Calculate net pay = grossEarnings - totalDeductions
   this.netPay = this.grossEarnings - this.totalDeductions;
-
+  
+  // Ensure net pay is not negative
+  if (this.netPay < 0) {
+    this.netPay = 0;
+  }
+  
   next();
 });
 

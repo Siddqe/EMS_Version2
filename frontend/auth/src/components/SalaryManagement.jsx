@@ -1,656 +1,884 @@
 import React, { useState, useEffect } from 'react';
 import { authService } from '../services/auth';
-
+import './SalaryManagement.css';
+ 
 const SalaryManagement = () => {
   const [employees, setEmployees] = useState([]);
-  const [salaries, setSalaries] = useState([]);
   const [selectedEmployee, setSelectedEmployee] = useState('');
-  const [employeeDetails, setEmployeeDetails] = useState(null);
-  const [showSalaryForm, setShowSalaryForm] = useState(false);
-  const [showPayslipsModal, setShowPayslipsModal] = useState(false);
-  const [selectedEmployeePayslips, setSelectedEmployeePayslips] = useState([]);
+  const [salaryRecords, setSalaryRecords] = useState([]);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [showPayslipHistory, setShowPayslipHistory] = useState(false);
+  const [selectedEmployeeHistory, setSelectedEmployeeHistory] = useState(null);
+  const [editingRecord, setEditingRecord] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [editingSalary, setEditingSalary] = useState(null);
-  const [payslipStatus, setPayslipStatus] = useState({}); // Track payslip generation status
+  const [formLoading, setFormLoading] = useState(false);
   const [formData, setFormData] = useState({
     employeeId: '',
-    month: '',
+    month: new Date().toLocaleString('default', { month: 'long' }),
     year: new Date().getFullYear(),
-    basicSalary: '',
-    paidDays: 0,
+    basicSalary: 0,
+    paidDays: 22,
     lopDays: 0,
-    earnings: [{ type: 'Basic Salary', amount: 11000 }],
-    deductions: [{ type: 'Tax', amount: 0 }]
+    totalLeaves: 22,
+    leavesTaken: 0,
+    remainingLeaves: 22,
+    earnings: [{ type: 'Basic Salary', amount: 0 }],
+    deductions: []
   });
-
+ 
+  // Load employees and salary records
   useEffect(() => {
     loadEmployees();
-    loadSalaries();
+    loadSalaryRecords();
   }, []);
-
-  useEffect(() => {
-    // Check payslip status for each salary when salaries are loaded
-    if (salaries.length > 0) {
-      checkPayslipStatus();
-    }
-  }, [salaries]);
-
+ 
   const loadEmployees = async () => {
     try {
+      console.log('Loading employees...');
       const data = await authService.getEmployeesForSalary();
+      console.log('Employees loaded:', data.employees);
       setEmployees(data.employees);
     } catch (error) {
       console.error('Error loading employees:', error);
+      alert('Error loading employees. Please check if backend is running.');
     }
   };
-
-  const loadSalaries = async () => {
+ 
+  const loadSalaryRecords = async () => {
     setLoading(true);
     try {
-      const data = await authService.getSalaries();
-      setSalaries(data.salaries);
+      console.log('Loading salary records...');
+      const data = await authService.getUniqueEmployeeRecords();
+      console.log('Salary records loaded:', data.salaries);
+      setSalaryRecords(data.salaries);
     } catch (error) {
-      console.error('Error loading salaries:', error);
+      console.error('Error loading salary records:', error);
+      alert('Error loading salary records. Please check if backend is running.');
     } finally {
       setLoading(false);
     }
   };
-
-    const checkPayslipStatus = async () => {
-    const status = {};
-    
-    for (const salary of salaries) {
-      try {
-        const payslipsData = await salaryService.getEmployeePayslips(salary.employeeId);
-        const hasPayslipForThisMonth = payslipsData.payslips.some(
-          payslip => payslip.month === salary.month || payslip.year === salary.year
-        );
-        
-        status[salary._id] = {
-          hasPayslip: hasPayslipForThisMonth,
-          canGenerate: !hasPayslipForThisMonth
-        };
-      } catch (error) {
-        console.error(`Error checking payslip status for ${salary.employeeId}:`, error);
-        status[salary._id] = {
-          hasPayslip: false,
-          canGenerate: true
-        };
-      }
-    }
-    
-    setPayslipStatus(status);
-  };
-
-  const handleEmployeeSelect = async (employeeId) => {
+ 
+  // Calculate derived values
+  const grossEarnings = formData.basicSalary + (formData.earnings?.reduce((sum, e) => sum + (e.amount || 0), 0) || 0);
+  const totalDeductions = formData.deductions?.reduce((sum, d) => sum + (d.amount || 0), 0) || 0;
+  const netPay = grossEarnings - totalDeductions;
+ 
+  const handleEmployeeSelect = (employeeId) => {
+    console.log('Employee selected:', employeeId);
     setSelectedEmployee(employeeId);
-    setFormData(prev => ({ ...prev, employeeId }));
-
-    if (employeeId) {
-      try {
-        const data = await authService.getEmployeeDetails(employeeId);
-        setEmployeeDetails(data.employee);
-        // Auto-fill basic salary based on designation (you can modify this logic)
-        const basicSalary = getBasicSalaryByDesignation(data.employee.designation);
-        setFormData(prev => ({ ...prev, basicSalary }));
-      } catch (error) {
-        console.error('Error loading employee details:', error);
-      }
-    } else {
-      setEmployeeDetails(null);
+    const employee = employees.find(emp => emp.employeeId === employeeId);
+    if (employee) {
+      console.log('Found employee:', employee);
+      const defaultSalary = getDefaultSalary(employee.designation);
+      setFormData(prev => ({
+        ...prev,
+        employeeId,
+        basicSalary: defaultSalary,
+        earnings: [{ type: 'Basic Salary', amount: defaultSalary }],
+        paidDays: 22,
+        totalLeaves: 22,
+        remainingLeaves: 22
+      }));
     }
   };
-
-  const getBasicSalaryByDesignation = (designation) => {
+ 
+  const getDefaultSalary = (designation) => {
     const salaryMap = {
-      'Senior Developer': 8500,
-      'Junior Developer': 6500,
-      'Project Manager': 7200,
-      'UI/UX Designer': 6000,
-      'HR Manager': 5500
+      'Senior Developer': 6500,
+      'UI/UX Designer': 5500,
+      'Project Manager': 8000,
+      'DevOps Engineer': 7000,
+      'Junior Developer': 4500,
+      'HR Manager': 6000
     };
     return salaryMap[designation] || 5000;
   };
-
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+ 
+  const handleInputChange = (field, value) => {
+    console.log(`Field ${field} changed to:`, value);
+    setFormData(prev => ({
+      ...prev,
+      [field]: value
+    }));
+ 
+    // Calculate remaining leaves when leavesTaken changes
+    if (field === 'leavesTaken') {
+      const leavesTaken = Number(value) || 0;
+      const totalLeaves = formData.totalLeaves || 22;
+      setFormData(prev => ({
+        ...prev,
+        remainingLeaves: totalLeaves - leavesTaken
+      }));
+    }
+ 
+    // Calculate paid days when LOP days change
+    if (field === 'lopDays') {
+      const lopDays = Number(value) || 0;
+      const leavesTaken = formData.leavesTaken || 0;
+      setFormData(prev => ({
+        ...prev,
+        paidDays: 22 - leavesTaken - lopDays
+      }));
+    }
+ 
+    // Update basic salary in earnings when basicSalary changes
+    if (field === 'basicSalary') {
+      const updatedEarnings = [...formData.earnings];
+      if (updatedEarnings.length > 0 && updatedEarnings[0].type === 'Basic Salary') {
+        updatedEarnings[0].amount = Number(value) || 0;
+      }
+      setFormData(prev => ({
+        ...prev,
+        earnings: updatedEarnings
+      }));
+    }
   };
-
+ 
   const handleEarningChange = (index, field, value) => {
+    console.log(`Earning ${index} ${field} changed to:`, value);
     const updatedEarnings = [...formData.earnings];
-    updatedEarnings[index][field] = field === 'amount' ? parseFloat(value) || 0 : value;
-    setFormData(prev => ({ ...prev, earnings: updatedEarnings }));
+    updatedEarnings[index][field] = field === 'amount' ? Number(value) || 0 : value;
+    setFormData(prev => ({
+      ...prev,
+      earnings: updatedEarnings
+    }));
   };
-
+ 
   const handleDeductionChange = (index, field, value) => {
+    console.log(`Deduction ${index} ${field} changed to:`, value);
     const updatedDeductions = [...formData.deductions];
-    updatedDeductions[index][field] = field === 'amount' ? parseFloat(value) || 0 : value;
-    setFormData(prev => ({ ...prev, deductions: updatedDeductions }));
+    updatedDeductions[index][field] = field === 'amount' ? Number(value) || 0 : value;
+    setFormData(prev => ({
+      ...prev,
+      deductions: updatedDeductions
+    }));
   };
-
+ 
   const addEarning = () => {
     setFormData(prev => ({
       ...prev,
       earnings: [...prev.earnings, { type: 'Bonus', amount: 0 }]
     }));
   };
-
+ 
   const removeEarning = (index) => {
-    setFormData(prev => ({
-      ...prev,
-      earnings: prev.earnings.filter((_, i) => i !== index)
-    }));
+    if (formData.earnings.length > 1 && formData.earnings[index].type !== 'Basic Salary') {
+      setFormData(prev => ({
+        ...prev,
+        earnings: prev.earnings.filter((_, i) => i !== index)
+      }));
+    }
   };
-
+ 
   const addDeduction = () => {
     setFormData(prev => ({
       ...prev,
-      deductions: [...prev.deductions, { type: 'Insurance', amount: 0 }]
+      deductions: [...prev.deductions, { type: 'Tax', amount: 0 }]
     }));
   };
-
+ 
   const removeDeduction = (index) => {
     setFormData(prev => ({
       ...prev,
       deductions: prev.deductions.filter((_, i) => i !== index)
     }));
   };
-
+ 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setLoading(true);
-
+    setFormLoading(true);
+   
     try {
-      if (editingSalary) {
-        // Update existing salary
-        await authService.updateSalary(editingSalary._id, formData);
+      console.log('Form data being submitted:', formData);
+      
+      // Validate required fields
+      if (!formData.employeeId || !formData.month || !formData.year || !formData.basicSalary) {
+        alert('Please fill all required fields (Employee, Month, Year, Basic Salary)');
+        return;
+      }
+
+      const employee = employees.find(emp => emp.employeeId === formData.employeeId);
+      if (!employee) {
+        alert('Selected employee not found');
+        return;
+      }
+
+      // Prepare salary data for backend
+      const salaryData = {
+        employeeId: formData.employeeId,
+        month: formData.month,
+        year: formData.year,
+        basicSalary: Number(formData.basicSalary) || 0,
+        paidDays: Number(formData.paidDays) || 22,
+        lopDays: Number(formData.lopDays) || 0,
+        totalLeaves: Number(formData.totalLeaves) || 22,
+        leavesTaken: Number(formData.leavesTaken) || 0,
+        remainingLeaves: Number(formData.remainingLeaves) || 22,
+        earnings: formData.earnings.map(earning => ({
+          type: earning.type,
+          amount: Number(earning.amount) || 0
+        })),
+        deductions: formData.deductions.map(deduction => ({
+          type: deduction.type,
+          amount: Number(deduction.amount) || 0
+        }))
+      };
+
+      console.log('Salary data prepared for API:', salaryData);
+
+      let result;
+      if (editingRecord) {
+        // Update existing record
+        console.log('Updating salary record with ID:', editingRecord._id);
+        result = await authService.updateSalary(editingRecord._id, salaryData);
         alert('Salary record updated successfully!');
       } else {
-        // Create new salary
-        await authService.createSalary(formData);
-        alert('Salary record created successfully!');
+        // Add new record
+        console.log('Creating new salary record');
+        result = await authService.createSalary(salaryData);
+        alert('Salary record added successfully!');
       }
       
-      setShowSalaryForm(false);
+      console.log('API response:', result);
+     
+      setShowAddForm(false);
       resetForm();
-      loadSalaries();
+      setEditingRecord(null);
+      loadSalaryRecords(); // Refresh the list
     } catch (error) {
-      alert(error.response?.data?.message || `Error ${editingSalary ? 'updating' : 'creating'} salary record`);
+      console.error('Error saving salary record:', error);
+      const errorMessage = error.response?.data?.message || error.message || `Error ${editingRecord ? 'updating' : 'creating'} salary record`;
+      alert(errorMessage);
     } finally {
-      setLoading(false);
+      setFormLoading(false);
     }
   };
-
+ 
   const resetForm = () => {
     setFormData({
       employeeId: '',
-      month: '',
+      month: new Date().toLocaleString('default', { month: 'long' }),
       year: new Date().getFullYear(),
-      basicSalary: '',
-      paidDays: 0,
+      basicSalary: 0,
+      paidDays: 22,
       lopDays: 0,
-      earnings: [{ type: 'Allowance', amount: 0 }],
-      deductions: [{ type: 'Tax', amount: 0 }]
+      totalLeaves: 22,
+      leavesTaken: 0,
+      remainingLeaves: 22,
+      earnings: [{ type: 'Basic Salary', amount: 0 }],
+      deductions: []
     });
     setSelectedEmployee('');
-    setEmployeeDetails(null);
-    setEditingSalary(null);
   };
-
-  const handleEditSalary = async (salary) => {
+ 
+  const editSalaryRecord = async (record) => {
     try {
-      // Fetch full salary details
-      const data = await authService.getSalaryById(salary._id);
+      console.log('Editing salary record:', record);
+      // Fetch full salary details from backend
+      const data = await authService.getSalaryById(record._id);
       const salaryDetails = data.salary;
+      console.log('Salary details loaded:', salaryDetails);
       
+      setEditingRecord(salaryDetails);
       setFormData({
         employeeId: salaryDetails.employeeId,
         month: salaryDetails.month,
         year: salaryDetails.year,
         basicSalary: salaryDetails.basicSalary,
-        paidDays: salaryDetails.paidDays,
-        lopDays: salaryDetails.lopDays,
-        earnings: salaryDetails.earnings.length > 0 ? salaryDetails.earnings : [{ type: 'Allowance', amount: 0 }],
-        deductions: salaryDetails.deductions.length > 0 ? salaryDetails.deductions : [{ type: 'Tax', amount: 0 }]
+        paidDays: salaryDetails.paidDays || 22,
+        lopDays: salaryDetails.lopDays || 0,
+        totalLeaves: salaryDetails.totalLeaves || 22,
+        leavesTaken: salaryDetails.leavesTaken || 0,
+        remainingLeaves: salaryDetails.remainingLeaves || 22,
+        earnings: salaryDetails.earnings && salaryDetails.earnings.length > 0 
+          ? salaryDetails.earnings 
+          : [{ type: 'Basic Salary', amount: salaryDetails.basicSalary }],
+        deductions: salaryDetails.deductions || []
       });
-      
       setSelectedEmployee(salaryDetails.employeeId);
-      setEditingSalary(salaryDetails);
-      setShowSalaryForm(true);
-      
-      // Load employee details
-      const employeeData = await authService.getEmployeeDetails(salaryDetails.employeeId);
-      setEmployeeDetails(employeeData.employee);
+      setShowAddForm(true);
     } catch (error) {
       console.error('Error loading salary details:', error);
       alert('Error loading salary details for editing');
     }
   };
-
-  const handleDeleteSalary = async (salaryId) => {
+ 
+  const deleteSalaryRecord = async (recordId) => {
     if (window.confirm('Are you sure you want to delete this salary record?')) {
       try {
-        await authService.deleteSalary(salaryId);
-        loadSalaries();
+        await authService.deleteSalary(recordId);
+        alert('Salary record deleted successfully!');
+        loadSalaryRecords();
       } catch (error) {
+        console.error('Error deleting salary record:', error);
         alert('Error deleting salary record');
       }
     }
   };
-
-  const handleGeneratePayslip = async (salaryId) => {
-    try {
-      await authService.generatePayslip(salaryId);
-      alert('Payslip generated and sent to employee email!');
-      loadSalaries();
-    } catch (error) {
-      alert(error.response?.data?.message || 'Error generating payslip');
+ 
+  const sendPayslip = async (recordId) => {
+    if (window.confirm('Are you sure you want to send this payslip? This will mark the record as paid and email the employee.')) {
+      try {
+        await authService.sendPayslip(recordId);
+        alert('Payslip sent successfully and status updated to Paid!');
+        loadSalaryRecords();
+      } catch (error) {
+        console.error('Error sending payslip:', error);
+        alert(error.response?.data?.message || 'Error sending payslip');
+      }
     }
   };
-
-  const handleViewPayslips = async (employeeId) => {
+ 
+  const downloadPayslip = async (recordId) => {
     try {
-      const data = await authService.getEmployeePayslips(employeeId);
-      setSelectedEmployeePayslips(data.payslips);
-      setShowPayslipsModal(true);
-    } catch (error) {
-      console.error('Error loading payslips:', error);
-    }
-  };
+      // For downloaded payslips, we need to use the payslip ID, not salary ID
+      // First, get the salary record to check status
+      const salaryData = await authService.getSalaryById(recordId);
+      const salary = salaryData.salary;
+      
+      if (salary.status !== 'paid') {
+        alert('Payslip can only be downloaded for paid records. Please send the payslip first.');
+        return;
+      }
 
-  const handleDownloadPayslip = async (payslipId) => {
-    try {
-      const blob = await authService.downloadPayslip(payslipId);
+      // Download the payslip
+      const blob = await authService.downloadPayslip(recordId);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.style.display = 'none';
       a.href = url;
-      a.download = `payslip-${payslipId}.pdf`;
+      a.download = `payslip-${salary.employeeId}-${salary.month}-${salary.year}.pdf`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
     } catch (error) {
+      console.error('Error downloading payslip:', error);
       alert('Error downloading payslip');
     }
   };
-
-  const openAddForm = () => {
-    resetForm();
-    setShowSalaryForm(true);
+ 
+  const viewPayslipHistory = async (employee) => {
+    try {
+      const data = await authService.getEmployeeSalaryHistory(employee.id);
+      setSelectedEmployeeHistory({
+        ...employee,
+        history: data.salaries
+      });
+      setShowPayslipHistory(true);
+    } catch (error) {
+      console.error('Error loading salary history:', error);
+      alert('Error loading salary history');
+    }
   };
-
+ 
   const months = [
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'
   ];
+ 
+  const currentYear = new Date().getFullYear();
+  const years = Array.from({ length: 5 }, (_, i) => currentYear + i);
+ 
+  const getStatusBadge = (status) => {
+    const statusConfig = {
+      draft: { class: 'status-draft', label: 'Draft' },
+      paid: { class: 'status-paid', label: 'Paid' }
+    };
+    const config = statusConfig[status] || statusConfig.draft;
+    return <span className={`status-badge ${config.class}`}>{config.label}</span>;
+  };
 
+  // Debug function to check backend connection
+  const checkBackendConnection = async () => {
+    try {
+      const employees = await authService.getEmployeesForSalary();
+      console.log('Backend connection successful. Employees:', employees);
+      alert('Backend connection is working!');
+    } catch (error) {
+      console.error('Backend connection failed:', error);
+      alert('Backend connection failed. Please check if the server is running.');
+    }
+  };
+ 
   return (
     <div className="salary-management">
-      <div className="salary-header">
-        <h2>Salary Management</h2>
-        <button 
-          className="add-salary-btn"
-          onClick={openAddForm}
-        >
-          + Add Salary Record
-        </button>
+      {/* Header Section */}
+      <div className="management-header">
+        <div className="header-actions">
+          <button
+            className="btn-primary"
+            onClick={() => {
+              setEditingRecord(null);
+              resetForm();
+              setShowAddForm(true);
+            }}
+          >
+            + Add Salary Record
+          </button>
+          <button 
+            className="btn-debug" 
+            onClick={checkBackendConnection}
+            style={{marginLeft: '10px', background: '#6c757d'}}
+          >
+            Test Connection
+          </button>
+        </div>
       </div>
-
-      {/* Salary Records List */}
-      <div className="salary-list-container">
-        {loading ? (
-          <div className="loading">Loading salaries...</div>
-        ) : (
-          <div className="salaries-grid">
-            {salaries.map(salary => (
-              <div key={salary._id} className="salary-card">
-                <div className="salary-card-header">
-                  <div className="employee-id">{salary.employeeId}</div>
-                  <div className="salary-actions">
-                    <button 
-                      className="action-btn view-payslips-btn"
-                      onClick={() => handleViewPayslips(salary.employeeId)}
-                    >
-                      Payslips ({salary.payslipCount || 0})
-                    </button>
-                    <button 
-                      className="action-btn generate-btn"
-                      onClick={() => handleGeneratePayslip(salary._id)}
-                      //disabled={salary.status === 'paid'}
-                    >
-                      Generate Payslip
-                    </button>
-                    <button 
-                      className="action-btn edit-btn"
-                      onClick={() => handleEditSalary(salary)}
-                    >
-                      Edit
-                    </button>
-                    <button 
-                      className="action-btn delete-btn"
-                      onClick={() => handleDeleteSalary(salary._id)}
-                    >
-                      Delete
-                    </button>
+ 
+      {/* Records Table */}
+      <div className="records-section">
+        <div className="table-container">
+          <table className="salary-table">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Employee ID</th>
+                <th>Designation</th>
+                <th>Net Pay</th>
+                <th>Period</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan="7" className="loading-cell">
+                    Loading salary records...
+                  </td>
+                </tr>
+              ) : salaryRecords.map(record => (
+                <tr key={record._id} className="table-row">
+                  <td>
+                    <div className="employee-cell">
+                      <div className="employee-avatar">
+                        {record.name?.split(' ').map(n => n[0]).join('')}
+                      </div>
+                      <div className="employee-details">
+                        <span className="employee-name">{record.name}</span>
+                        <span className="employee-email">{record.email}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <span className="employee-id">{record.employeeId}</span>
+                  </td>
+                  <td>
+                    <span className="designation">{record.designation}</span>
+                  </td>
+                  <td>
+                    <span className="net-pay">${record.netPay?.toLocaleString()}</span>
+                  </td>
+                  <td>
+                    <span className="period">{record.month} {record.year}</span>
+                  </td>
+                  <td>
+                    {getStatusBadge(record.status)}
+                  </td>
+                  <td>
+                    <div className="action-buttons">
+                      <button
+                        className="btn-history"
+                        onClick={() => viewPayslipHistory({
+                          id: record.employeeId,
+                          name: record.name,
+                          designation: record.designation
+                        })}
+                        title="View Payment History"
+                      >
+                        History
+                      </button>
+                      <button
+                        className="btn-edit"
+                        onClick={() => editSalaryRecord(record)}
+                        title="Edit Record"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        className="btn-delete"
+                        onClick={() => deleteSalaryRecord(record._id)}
+                        title="Delete Record"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+         
+          {!loading && salaryRecords.length === 0 && (
+            <div className="empty-table">
+              <p>No salary records found. Add your first salary record.</p>
+            </div>
+          )}
+        </div>
+      </div>
+ 
+      {/* Add/Edit Salary Record Modal */}
+      {showAddForm && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <div className="modal-header">
+              <h2>{editingRecord ? 'Edit Salary Record' : 'Add Salary Record'}</h2>
+              <button
+                className="close-btn"
+                onClick={() => {
+                  setShowAddForm(false);
+                  resetForm();
+                  setEditingRecord(null);
+                }}
+              >
+                ×
+              </button>
+            </div>
+ 
+            <form onSubmit={handleSubmit} className="salary-form">
+              <div className="form-section">
+                <label className="form-label">Select Employee *</label>
+                <select
+                  value={selectedEmployee}
+                  onChange={(e) => handleEmployeeSelect(e.target.value)}
+                  className="form-select"
+                  required
+                  disabled={!!editingRecord}
+                >
+                  <option value="">Choose an employee</option>
+                  {employees.map(emp => (
+                    <option key={emp.employeeId} value={emp.employeeId}>
+                      {emp.name} ({emp.employeeId}) - {emp.designation}
+                    </option>
+                  ))}
+                </select>
+                {editingRecord && (
+                  <div className="form-note">
+                    Employee selection is disabled in edit mode
                   </div>
-                </div>
-                
-                <div className="salary-info">
-                  <h3>{salary.name}</h3>
-                  <p className="employee-email">{salary.email}</p>
-                  <div className="salary-details">
-                    <div className="detail-row">
-                      <span>Month:</span>
-                      <span>{salary.month} {salary.year}</span>
-                    </div>
-                    <div className="detail-row">
-                      <span>Basic Salary:</span>
-                      <span>${salary.basicSalary}</span>
-                    </div>
-                    <div className="detail-row">
-                      <span>Gross Earnings:</span>
-                      <span>${salary.grossEarnings}</span>
-                    </div>
-                    <div className="detail-row">
-                      <span>Total Deductions:</span>
-                      <span>${salary.totalDeductions}</span>
-                    </div>
-                    <div className="detail-row">
-                      <span>Net Pay:</span>
-                      <span className="net-pay">${salary.netPay}</span>
-                    </div>
-                    <div className="detail-row">
-                      <span>Status:</span>
-                      <span className={`status ${salary.status}`}>
-                        {salary.status}
-                      </span>
-                    </div>
+                )}
+              </div>
+ 
+              <div className="form-section">
+                <h3 className="section-title">Salary Period</h3>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label className="form-label">MONTH *</label>
+                    <select
+                      value={formData.month}
+                      onChange={(e) => handleInputChange('month', e.target.value)}
+                      className="form-select"
+                      required
+                      disabled={!!editingRecord}
+                    >
+                      {months.map(month => (
+                        <option key={month} value={month}>{month}</option>
+                      ))}
+                    </select>
+                    {editingRecord && (
+                      <div className="form-note">
+                        Month selection is disabled in edit mode
+                      </div>
+                    )}
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">YEAR *</label>
+                    <select
+                      value={formData.year}
+                      onChange={(e) => handleInputChange('year', Number(e.target.value))}
+                      className="form-select"
+                      required
+                      disabled={!!editingRecord}
+                    >
+                      {years.map(year => (
+                        <option key={year} value={year}>{year}</option>
+                      ))}
+                    </select>
+                    {editingRecord && (
+                      <div className="form-note">
+                        Year selection is disabled in edit mode
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Add/Edit Salary Form Modal */}
-      {showSalaryForm && (
-        <div className="modal-overlay" onClick={() => setShowSalaryForm(false)}>
-          <div className="modal-content large-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>{editingSalary ? 'Edit Salary Record' : 'Add Salary Record'}</h3>
-              <button className="close-btn" onClick={() => setShowSalaryForm(false)}>×</button>
-            </div>
-            <div className="modal-body">
-              <form onSubmit={handleSubmit} className="salary-form">
-                <div className="form-section">
-                  <h4>Employee Information</h4>
+ 
+              <div className="form-section">
+                <h3 className="section-title">Attendance & Leaves</h3>
+                <div className="form-row">
                   <div className="form-group">
-                    <label>Select Employee *</label>
-                    <select
-                      value={selectedEmployee}
-                      onChange={(e) => handleEmployeeSelect(e.target.value)}
+                    <label className="form-label">TOTAL LEAVES</label>
+                    <input
+                      type="number"
+                      value={formData.totalLeaves}
+                      onChange={(e) => handleInputChange('totalLeaves', Number(e.target.value))}
+                      className="form-input"
+                      min="0"
+                      max="31"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">LEAVES TAKEN</label>
+                    <input
+                      type="number"
+                      value={formData.leavesTaken}
+                      onChange={(e) => handleInputChange('leavesTaken', Number(e.target.value))}
+                      className="form-input"
+                      min="0"
+                      max={formData.totalLeaves}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">REMAINING LEAVES</label>
+                    <input
+                      type="number"
+                      value={formData.remainingLeaves}
+                      className="form-input"
+                      readOnly
+                      style={{ backgroundColor: '#f8fafc', color: '#666' }}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">LOP DAYS</label>
+                    <input
+                      type="number"
+                      value={formData.lopDays}
+                      onChange={(e) => handleInputChange('lopDays', Number(e.target.value))}
+                      className="form-input"
+                      min="0"
+                      max="31"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">PAID DAYS *</label>
+                    <input
+                      type="number"
+                      value={formData.paidDays}
+                      onChange={(e) => handleInputChange('paidDays', Number(e.target.value))}
+                      className="form-input"
+                      min="0"
+                      max="31"
                       required
-                      disabled={!!editingSalary} // Disable employee selection when editing
-                    >
-                      <option value="">Select Employee</option>
-                      {employees.map(emp => (
-                        <option key={emp.employeeId} value={emp.employeeId}>
-                          {emp.employeeId} - {emp.name} ({emp.designation})
-                        </option>
-                      ))}
-                    </select>
-                    {editingSalary && (
-                      <small style={{color: '#6b7280', marginTop: '0.5rem', display: 'block'}}>
-                        Employee cannot be changed when editing
-                      </small>
+                    />
+                  </div>
+                </div>
+              </div>
+ 
+              <div className="form-section">
+                <h3 className="section-title">Salary Components</h3>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label className="form-label">BASIC SALARY *</label>
+                    <input
+                      type="number"
+                      value={formData.basicSalary}
+                      onChange={(e) => handleInputChange('basicSalary', Number(e.target.value))}
+                      className="form-input"
+                      min="0"
+                      required
+                    />
+                  </div>
+                </div>
+              </div>
+ 
+              <div className="form-section">
+                <h3 className="section-title">Earnings Breakdown</h3>
+                {formData.earnings.map((earning, index) => (
+                  <div key={index} className="dynamic-item">
+                    <input
+                      type="text"
+                      placeholder="Earning type"
+                      value={earning.type}
+                      onChange={(e) => handleEarningChange(index, 'type', e.target.value)}
+                      className="form-input"
+                      disabled={earning.type === 'Basic Salary'}
+                    />
+                    <input
+                      type="number"
+                      placeholder="Amount"
+                      value={earning.amount}
+                      onChange={(e) => handleEarningChange(index, 'amount', Number(e.target.value))}
+                      className="form-input"
+                      min="0"
+                    />
+                    {formData.earnings.length > 1 && earning.type !== 'Basic Salary' && (
+                      <button
+                        type="button"
+                        className="remove-btn"
+                        onClick={() => removeEarning(index)}
+                      >
+                        ×
+                      </button>
                     )}
                   </div>
-
-                  {employeeDetails && (
-                    <div className="employee-auto-fill">
-                      <div className="auto-fill-info">
-                        <p><strong>Name:</strong> {employeeDetails.name}</p>
-                        <p><strong>Email:</strong> {employeeDetails.email}</p>
-                        <p><strong>Designation:</strong> {employeeDetails.designation}</p>
-                        <p><strong>Department:</strong> {employeeDetails.department}</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="form-section">
-                  <h4>Salary Period</h4>
-                  <div className="form-row">
-                    <div className="form-group">
-                      <label>Month *</label>
-                      <select
-                        name="month"
-                        value={formData.month}
-                        onChange={handleInputChange}
-                        required
-                        //disabled={!!editingSalary} // Disable month selection when editing
-                      >
-                        <option value="">Select Month</option>
-                        {months.map(month => (
-                          <option key={month} value={month}>{month}</option>
-                        ))}
-                      </select>
-                      {editingSalary && (
-                        <small style={{color: '#6b7280', marginTop: '0.5rem', display: 'block'}}>
-                          Month cannot be changed when editing
-                        </small>
-                      )}
-                    </div>
-                    <div className="form-group">
-                      <label>Year *</label>
-                      <input
-                        type="number"
-                        name="year"
-                        value={formData.year}
-                        onChange={handleInputChange}
-                        required
-                        disabled={!!editingSalary} // Disable year selection when editing
-                      />
-                      {editingSalary && (
-                        <small style={{color: '#6b7280', marginTop: '0.5rem', display: 'block'}}>
-                          Year cannot be changed when editing
-                        </small>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="form-section">
-                  <h4>Salary Details</h4>
-                  <div className="form-row">
-                    <div className="form-group">
-                      <label>Basic Salary *</label>
-                      <input
-                        type="number"
-                        name="basicSalary"
-                        value={formData.basicSalary}
-                        onChange={handleInputChange}
-                        required
-                      />
-                    </div>
-                    <div className="form-group">
-                      <label>Paid Days</label>
-                      <input
-                        type="number"
-                        name="paidDays"
-                        value={formData.paidDays}
-                        onChange={handleInputChange}
-                      />
-                    </div>
-                    <div className="form-group">
-                      <label>LOP Days</label>
-                      <input
-                        type="number"
-                        name="lopDays"
-                        value={formData.lopDays}
-                        onChange={handleInputChange}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="form-section">
-                  <div className="section-header">
-                    <h4>Additional Earnings</h4>
-                    <button type="button" onClick={addEarning} className="add-item-btn">
-                      + Add Earning
+                ))}
+                <button type="button" className="add-btn" onClick={addEarning}>
+                  + Add Earning
+                </button>
+              </div>
+ 
+              <div className="form-section">
+                <h3 className="section-title">Deductions</h3>
+                {formData.deductions.map((deduction, index) => (
+                  <div key={index} className="dynamic-item">
+                    <input
+                      type="text"
+                      placeholder="Deduction type"
+                      value={deduction.type}
+                      onChange={(e) => handleDeductionChange(index, 'type', e.target.value)}
+                      className="form-input"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Amount"
+                      value={deduction.amount}
+                      onChange={(e) => handleDeductionChange(index, 'amount', Number(e.target.value))}
+                      className="form-input"
+                      min="0"
+                    />
+                    <button
+                      type="button"
+                      className="remove-btn"
+                      onClick={() => removeDeduction(index)}
+                    >
+                      ×
                     </button>
                   </div>
-                  {formData.earnings.map((earning, index) => (
-                    <div key={index} className="form-row item-row">
-                      <div className="form-group">
-                        <label>Type</label>
-                        <input
-                          type="text"
-                          value={earning.type}
-                          onChange={(e) => handleEarningChange(index, 'type', e.target.value)}
-                          placeholder="Earning type"
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Amount</label>
-                        <input
-                          type="number"
-                          value={earning.amount}
-                          onChange={(e) => handleEarningChange(index, 'amount', e.target.value)}
-                          placeholder="Amount"
-                        />
-                      </div>
-                      {formData.earnings.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeEarning(index)}
-                          className="remove-item-btn"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                <div className="form-section">
-                  <div className="section-header">
-                    <h4>Deductions</h4>
-                    <button type="button" onClick={addDeduction} className="add-item-btn">
-                      + Add Deduction
-                    </button>
+                ))}
+                <button type="button" className="add-btn" onClick={addDeduction}>
+                  + Add Deduction
+                </button>
+              </div>
+ 
+              <div className="salary-summary">
+                <h3 className="section-title">Salary Summary</h3>
+                <div className="summary-grid">
+                  <div className="summary-item">
+                    <span>Gross Earnings:</span>
+                    <span>${grossEarnings.toFixed(2)}</span>
                   </div>
-                  {formData.deductions.map((deduction, index) => (
-                    <div key={index} className="form-row item-row">
-                      <div className="form-group">
-                        <label>Type</label>
-                        <input
-                          type="text"
-                          value={deduction.type}
-                          onChange={(e) => handleDeductionChange(index, 'type', e.target.value)}
-                          placeholder="Deduction type"
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Amount</label>
-                        <input
-                          type="number"
-                          value={deduction.amount}
-                          onChange={(e) => handleDeductionChange(index, 'amount', e.target.value)}
-                          placeholder="Amount"
-                        />
-                      </div>
-                      {formData.deductions.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeDeduction(index)}
-                          className="remove-item-btn"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                {/* Calculated Totals */}
-                <div className="form-section">
-                  <h4>Salary Summary</h4>
-                  <div className="salary-summary-preview">
-                    <div className="summary-row">
-                      <span>Basic Salary:</span>
-                      <span>${formData.basicSalary || 0}</span>
-                    </div>
-                    <div className="summary-row">
-                      <span>Additional Earnings:</span>
-                      <span>${formData.earnings.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0)}</span>
-                    </div>
-                    <div className="summary-row total">
-                      <span>Gross Earnings:</span>
-                      <span>${(parseFloat(formData.basicSalary) || 0) + formData.earnings.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0)}</span>
-                    </div>
-                    <div className="summary-row">
-                      <span>Total Deductions:</span>
-                      <span>${formData.deductions.reduce((sum, d) => sum + (parseFloat(d.amount) || 0), 0)}</span>
-                    </div>
-                    <div className="summary-row net-pay">
-                      <span>Net Pay:</span>
-                      <span>
-                        $
-                        {(
-                          formData.earnings.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0)) - 
-                          formData.deductions.reduce((sum, d) => sum + (parseFloat(d.amount) || 0), 0)
-                        }
-                      </span>
-                    </div>
+                  <div className="summary-item">
+                    <span>Total Deductions:</span>
+                    <span>${totalDeductions.toFixed(2)}</span>
+                  </div>
+                  <div className="summary-item net-pay-summary">
+                    <span>Net Pay:</span>
+                    <span>${netPay.toFixed(2)}</span>
                   </div>
                 </div>
-
-                <div className="form-actions">
-                  <button type="button" onClick={() => setShowSalaryForm(false)} className="cancel-btn">
-                    Cancel
-                  </button>
-                  <button type="submit" disabled={loading} className="submit-btn">
-                    {loading ? (editingSalary ? 'Updating...' : 'Creating...') : (editingSalary ? 'Update Salary Record' : 'Create Salary Record')}
-                  </button>
-                </div>
-              </form>
-            </div>
+              </div>
+ 
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn-cancel"
+                  onClick={() => {
+                    setShowAddForm(false);
+                    resetForm();
+                    setEditingRecord(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-save" disabled={formLoading}>
+                  {formLoading ? 'Saving...' : (editingRecord ? 'Update Salary Record' : 'Save Salary Record')}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
-
-      {/* Payslips Modal */}
-      {showPayslipsModal && (
-        <div className="modal-overlay" onClick={() => setShowPayslipsModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Employee Payslips</h3>
-              <button className="close-btn" onClick={() => setShowPayslipsModal(false)}>×</button>
+ 
+      {/* Payslip History Modal */}
+      {showPayslipHistory && selectedEmployeeHistory && (
+        <div className="modal-overlay">
+          <div className="modal-content large-modal">
+            <div className="modal-header history-header">
+              <div className="history-header-content">
+                <h2>Payment History - {selectedEmployeeHistory.name}</h2>
+                <span className="employee-designation">{selectedEmployeeHistory.designation}</span>
+              </div>
+              <button
+                className="close-btn"
+                onClick={() => {
+                  setShowPayslipHistory(false);
+                  setSelectedEmployeeHistory(null);
+                }}
+              >
+                ×
+              </button>
             </div>
-            <div className="modal-body">
-              <div className="payslips-list">
-                {selectedEmployeePayslips.length === 0 ? (
-                  <p>No payslips found for this employee.</p>
-                ) : (
-                  selectedEmployeePayslips.map(payslip => (
-                    <div key={payslip._id} className="payslip-item">
-                      <div className="payslip-info">
-                        <strong>{payslip.month} {payslip.year}</strong>
-                        <span>Net Pay: ${payslip.netPay}</span>
-                        <span>Generated: {new Date(payslip.createdAt).toLocaleDateString()}</span>
-                      </div>
-                      <button
-                        onClick={() => handleDownloadPayslip(payslip._id)}
-                        className="download-btn"
-                      >
-                        Download
-                      </button>
-                    </div>
-                  ))
+ 
+            <div className="payslip-history">
+              <div className="history-table-container">
+                <table className="history-table">
+                  <thead>
+                    <tr>
+                      <th>Period</th>
+                      <th>Basic Salary</th>
+                      <th>Gross Earnings</th>
+                      <th>Deductions</th>
+                      <th>Net Pay</th>
+                      <th>Paid Days</th>
+                      <th>LOP Days</th>
+                      <th>Leaves Taken</th>
+                      <th>Remaining Leaves</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedEmployeeHistory.history?.map(record => (
+                      <tr key={record._id}>
+                        <td>{record.month} {record.year}</td>
+                        <td>${record.basicSalary?.toLocaleString()}</td>
+                        <td>${record.grossEarnings?.toLocaleString()}</td>
+                        <td>${record.totalDeductions?.toLocaleString()}</td>
+                        <td><strong>${record.netPay?.toLocaleString()}</strong></td>
+                        <td>{record.paidDays}</td>
+                        <td>{record.lopDays}</td>
+                        <td>{record.leavesTaken}</td>
+                        <td>{record.remainingLeaves}</td>
+                        <td>{getStatusBadge(record.status)}</td>
+                        <td>
+                          <div className="action-buttons compact">
+                            <button
+                              className="btn-edit"
+                              onClick={() => {
+                                setShowPayslipHistory(false);
+                                editSalaryRecord(record);
+                              }}
+                            >
+                              Edit
+                            </button>
+                            {record.status === 'paid' && (
+                              <button
+                                className="btn-download"
+                                onClick={() => downloadPayslip(record._id)}
+                              >
+                                Download
+                              </button>
+                            )}
+                            {record.status === 'draft' && (
+                              <button
+                                className="btn-send"
+                                onClick={() => sendPayslip(record._id)}
+                              >
+                                Send
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                
+                {(!selectedEmployeeHistory.history || selectedEmployeeHistory.history.length === 0) && (
+                  <div className="empty-history">
+                    <p>No salary history found for this employee.</p>
+                  </div>
                 )}
               </div>
             </div>

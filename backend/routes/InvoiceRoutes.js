@@ -9,7 +9,7 @@ import {
   downloadInvoice,
   getPaymentProof,
   getInvoicePaymentProof
-} from "../controllers/billingController.js";
+} from "../Controllers/InvoiceController.js";
 import { authenticateToken, requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -30,7 +30,7 @@ router.get("/invoices/:id",  authenticateToken, requireRole('admin'),getInvoiceB
 router.get("/invoices/:id/download",  authenticateToken, requireRole('admin'),downloadInvoice); // Add this route
 router.delete("/invoices/:id", authenticateToken, requireRole('admin'), deleteInvoice); // ADD DELETE INVOICE ROUTE
 router.post("/verify-payment",  authenticateToken, requireRole('admin'),upload.single('transactionProof'), verifyPayment); // ADD VERIFY PAYMENT ROUTE
-router.get('/payment-proofs/:filename', authenticateToken, requireRole('admin'), getPaymentProof);
+router.get('/payment-proofs/:filename', getPaymentProof);
 router.get('/invoices/:id/payment-proof', authenticateToken, requireRole('admin'), getInvoicePaymentProof);
 
 export default router;

@@ -4,8 +4,10 @@ import { useNavigate } from 'react-router-dom';
 //import { authService } from '../services/auth';
 import Sidebar from './Sidebar';
 import EmployeeManagement from './Employee';
+import SalaryManagement from './SalaryManagement';
 import InOutTransactions from './InOutTransactions';
 import CustomerManagment from './CustomerManagment';
+import ReportsBilling from './Reports';
 // import CompanySettings from './CompanySettings';
 import './AdminDashboard.css';
 
@@ -127,9 +129,12 @@ const Admin = () => {
 
       case 'employees':
         return <EmployeeManagement />;
+      
+      case 'salary':
+        return <SalaryManagement />;
 
-    //   case 'reports':
-    //     return <ReportsBilling />;
+      case 'reports':
+        return <ReportsBilling />;
 
       case 'customers':
         return <CustomerManagment />;

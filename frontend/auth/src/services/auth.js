@@ -232,7 +232,63 @@ export const authService = {
   // IN AND OUT
   //===================================
 
-  
+    async getInvoices() {
+    const response = await api.get('/billing/invoices');
+    return response.data;
+  },
+
+  async generateInvoice(invoiceData) {
+    const response = await api.post('/billing/generate-invoice', invoiceData, {
+      responseType: 'blob'
+    });
+    return response.data;
+  },
+
+  async downloadInvoice(invoiceId) {
+    const response = await api.get(`/billing/invoices/${invoiceId}/download`, {
+      responseType: 'blob'
+    });
+    return response.data;
+  },
+
+  async deleteInvoice(invoiceId) {
+    const response = await api.delete(`/billing/invoices/${invoiceId}`);
+    return response.data;
+  },
+
+  async verifyPayment(paymentData) {
+    const response = await api.post('/billing/verify-payment', paymentData, {
+      headers: {
+        'Content-Type': 'multipart/form-data'
+      }
+    });
+    return response.data;
+  },
+
+   async getUniqueEmployeeRecords() {
+    const response = await api.get('/salaries/unique-employees');
+    return response.data;
+  },
+
+  // Get employee salary history
+  async getEmployeeSalaryHistory(employeeId) {
+    const response = await api.get(`/salaries/employee/${employeeId}/history`);
+    return response.data;
+  },
+
+  // Send payslip (mark as paid)
+  async sendPayslip(salaryId) {
+    const response = await api.post(`/salaries/${salaryId}/send-payslip`);
+    return response.data;
+  },
+
+  // Download payslip
+  async downloadPayslip(payslipId) {
+    const response = await api.get(`/salaries/payslip/${payslipId}/download`, {
+      responseType: 'blob'
+    });
+    return response.data;
+  },
 
 
   logout() {
